@@ -1,0 +1,32 @@
+[Unit]
+Description=getarp MCP decoy ("prod-vault": catches AI agents and MCP scanners)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=hpmcp
+Group=hpmcp
+UMask=0027
+Environment=HONEYPOT_LOG=/var/log/getarp/mcp/mcp.json
+# Optional settings, e.g. real canary AWS keys (CANARY_AWS_KEY_ID, CANARY_AWS_SECRET).
+# A webhook set here would not work: decoy accounts have no way out. The core
+# raises the alerts instead.
+EnvironmentFile=-/etc/getarp/mcp.env
+ExecStart=/usr/bin/python3 -I /opt/getarp/sensor/mcp/mcp_honeypot.py --http --host 0.0.0.0 --port 8000
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/log/getarp/mcp
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=256M
+TasksMax=256
+
+[Install]
+WantedBy=multi-user.target

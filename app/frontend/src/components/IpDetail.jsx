@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { api, num, stamp } from '../api.js'
-import { Empty, Score, Tag } from './ui.jsx'
+import { Empty, Score, Tag, Traits } from './ui.jsx'
 
 export default function IpDetail({ ip, onClose }) {
   const [d, setD] = useState(null)
@@ -28,7 +28,7 @@ export default function IpDetail({ ip, onClose }) {
           <>
             <dl className="facts">
               <dt>score</dt><dd><Score value={i.score} /></dd>
-              <dt>class</dt><dd><Tag>{i.class}</Tag></dd>
+              <dt>class</dt><dd><Tag>{i.class}</Tag> <Traits list={i.traits} /></dd>
               <dt>country</dt><dd>{i.country || '—'}</dd>
               <dt>network</dt><dd>{i.asn ? `AS${i.asn} · ${i.as_org || ''}` : '—'}</dd>
               <dt>reputation</dt><dd>{i.reputation || 'not checked'}</dd>
@@ -54,7 +54,7 @@ export default function IpDetail({ ip, onClose }) {
             {!d.findings.length ? <Empty>none</Empty> : (
               <table><tbody>{d.findings.map((f, k) => (
                 <tr key={k}><td className="faint">{stamp(f.ts)}</td>
-                  <td><Tag tone={f.kind}>{f.type.replace('_', ' ')}</Tag></td>
+                  <td><Tag tone={f.kind}>{f.type.split('_').join(' ')}</Tag></td>
                   <td>{f.service || ''}</td><td className="faint">{f.sensor}</td></tr>
               ))}</tbody></table>
             )}

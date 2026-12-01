@@ -251,7 +251,7 @@ async def ips(order: str = "score", limit: int = Query(50, ge=1, le=200)):
         raise HTTPException(400, "order must be score, last_seen or events")
     return await cached(("ips", order, limit), 15, lambda: rows(f"""
         SELECT host(src_ip) AS ip, score, class, country, asn, as_org,
-               cardinality(services) AS services, events, last_seen, reputation
+               cardinality(services) AS services, events, last_seen, reputation, traits
         FROM ips ORDER BY {col} LIMIT $1""", limit))
 
 
@@ -294,7 +294,7 @@ async def findings(kind: str = "attack", w: str = Query("24h", alias="window"),
 async def behavior(w: str = Query("24h", alias="window"), limit: int = Query(100, ge=1, le=500)):
     span = window(w)
     return await cached(("behavior", w, limit), 15, lambda: rows("""
-        SELECT host(p.src_ip) AS ip, i.score, i.class, i.country, p.sessions,
+        SELECT host(p.src_ip) AS ip, i.score, i.class, i.traits, i.country, p.sessions,
                cardinality(p.commands) AS commands, p.tooling, p.tactics, p.updated_at
         FROM profiles p JOIN ips i ON i.src_ip = p.src_ip
         WHERE p.updated_at > now() - $1::interval
@@ -310,7 +310,7 @@ async def ip_detail(ip: str, _user: str = Depends(admin)):
         raise HTTPException(400, "not an IP address") from None
     info = await row("""
         SELECT host(src_ip) AS ip, first_seen, last_seen, events, services, ports, sensors,
-               score, class, country, asn, as_org, reputation, rep_checked_at
+               score, class, traits, country, asn, as_org, reputation, rep_checked_at
         FROM ips WHERE src_ip = $1""", addr)
     if not info:
         raise HTTPException(404, "never seen")

@@ -8,7 +8,7 @@ vars:
     HOME_NET: "any"          # the sensor IS the target; everything inbound is interesting
     EXTERNAL_NET: "any"
   port-groups:
-    HTTP_PORTS: "80,8080,8081"
+    HTTP_PORTS: "80,8000,8080,8081"
     SHELLCODE_PORTS: "!80"
     ORACLE_PORTS: 1521
     SSH_PORTS: "22,2222"

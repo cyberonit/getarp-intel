@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { api, num, stamp } from '../api.js'
-import { Card, Empty, Ip, Score, Tag, WindowSelect, usePoll } from './ui.jsx'
+import { Card, Empty, Ip, Score, Tag, Traits, WindowSelect, usePoll } from './ui.jsx'
 
 const SEVERITY = { 1: 'low', 2: 'medium', 3: 'high', 4: 'critical' }
 
@@ -14,6 +14,14 @@ function evidence(f) {
     case 'command_exec': return d.command
     case 'malware_download': return d.url
     case 'ids_alert': return d.signature
+    case 'mcp_tool_call':
+    case 'mcp_injection':
+      return `${d.call}${d.tags?.length ? `  [${d.tags.join(', ')}]` : ''}${d.client ? `  · ${d.client}` : ''}`
+    case 'llm_agent':
+      return `followed a plain-English hint after ${d.followed_after_s}s (${d.pace})${d.client ? ` · ${d.client}` : ''}`
+    case 'honeytoken_reuse':
+      return `fake ${d.kind} ${d.token} from ${d.issued_on}, given to ${d.same_address ? 'this address' : d.issued_to}, ` +
+        `back after ${d.seconds_after_issue}s in ${d.seen_in}`
     default: return ''
   }
 }
@@ -40,7 +48,7 @@ export function Scans({ onPick }) {
             <th>as</th><th>sensor</th></tr></thead>
           <tbody>{rows.map((r, i) => (
             <tr key={i}><td className="faint">{stamp(r.ts)}</td><td><Ip ip={r.ip} onPick={onPick} /></td>
-              <td><Tag tone="scanner">{r.type.replace('_', ' ')}</Tag></td>
+              <td><Tag tone="scanner">{r.type.split('_').join(' ')}</Tag></td>
               <td className="faint">{(r.detail?.ports || []).join(' ')}</td>
               <td>{r.country || '—'}</td><td className="org">{r.as_org || '—'}</td>
               <td className="faint">{r.sensor}</td></tr>
@@ -59,7 +67,7 @@ export function Attacks({ onPick }) {
             <th>evidence</th><th>sensor</th></tr></thead>
           <tbody>{rows.map((r, i) => (
             <tr key={i}><td className="faint">{stamp(r.ts)}</td><td><Ip ip={r.ip} onPick={onPick} /></td>
-              <td><Tag tone="attack">{r.type.replace('_', ' ')}</Tag></td>
+              <td><Tag tone="attack">{r.type.split('_').join(' ')}</Tag></td>
               <td>{r.service || '—'}</td>
               <td><span className={`sev s${r.severity}`}>{SEVERITY[r.severity]}</span></td>
               <td className="evidence" title={evidence(r)}>{evidence(r)}</td>
@@ -80,7 +88,7 @@ export function Behavior({ onPick }) {
             <th>tactics</th></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.ip}><td><Ip ip={r.ip} onPick={onPick} /></td><td><Score value={r.score} /></td>
-              <td><Tag>{r.class}</Tag></td><td>{r.country || '—'}</td>
+              <td className="cls"><Tag>{r.class}</Tag> <Traits list={r.traits} /></td><td>{r.country || '—'}</td>
               <td className="n">{r.sessions}</td><td className="n">{r.commands}</td>
               <td className="faint">{(r.tooling || []).join(', ') || '—'}</td>
               <td className="faint">{(r.tactics || []).join(', ') || '—'}</td></tr>

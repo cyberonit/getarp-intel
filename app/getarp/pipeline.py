@@ -4,8 +4,10 @@ Reads the files the ingest writes (one per log kind, all sensors mixed, each
 record tagged with its sensor), and for every batch, in one transaction:
   - stores the events
   - updates each attacking address (counts, services, ports, score, class,
-    country and network)
+    traits, country and network)
   - stores findings (scans, attacks) and what intruders typed
+  - remembers every fake secret a decoy handed out, and recognises it when it
+    turns up again anywhere
 It remembers how far it has read, so a restart continues where it stopped.
 Every minute it writes the live status the dashboard shows.
 
@@ -21,13 +23,14 @@ from collections import Counter
 import asyncpg
 
 from . import config
-from .detect import RANK, Detector, tactics_for
+from .detect import RANK, Detector, Honeytokens, tactics_for
 from .geo import Geo
 from .normalize import normalize
 
 log = logging.getLogger("getarp.pipeline")
 
-FILES = {"cowrie": "cowrie.json", "suricata": "eve.json", "extra": "extra.json"}
+# The MCP decoy first: secrets it hands out are known before other logs are read.
+FILES = {"mcp": "mcp.json", "cowrie": "cowrie.json", "suricata": "eve.json", "extra": "extra.json"}
 BATCH = 1000
 MAX_LINE = 262144
 LIVE_CHANNEL = "getarp_live"
@@ -40,8 +43,8 @@ RANK_SQL = "ARRAY[" + ",".join(f"'{r}'" for r in RANK) + "]"
 
 UPSERT_IP = f"""
 INSERT INTO ips AS i (src_ip, first_seen, last_seen, events, services, ports, sensors,
-                      score, class, country, asn, as_org)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                      score, class, country, asn, as_org, traits)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT (src_ip) DO UPDATE SET
   first_seen = LEAST(i.first_seen, EXCLUDED.first_seen),
   last_seen  = GREATEST(i.last_seen, EXCLUDED.last_seen),
@@ -54,7 +57,13 @@ ON CONFLICT (src_ip) DO UPDATE SET
                     THEN EXCLUDED.class ELSE i.class END,
   country    = COALESCE(EXCLUDED.country, i.country),
   asn        = COALESCE(EXCLUDED.asn, i.asn),
-  as_org     = COALESCE(EXCLUDED.as_org, i.as_org)
+  as_org     = COALESCE(EXCLUDED.as_org, i.as_org),
+  traits     = ARRAY(SELECT DISTINCT t FROM unnest(i.traits || EXCLUDED.traits) t ORDER BY t)
+"""
+
+INSERT_TOKEN = """
+INSERT INTO honeytokens (token, kind, sensor, src_ip, session, issued_at)
+VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (token) DO NOTHING
 """
 
 UPSERT_HOURLY = """
@@ -82,7 +91,9 @@ SELECT
   (SELECT count(*) FROM ips WHERE first_seen > now() - interval '5 minutes')         AS new_ips_5m,
   (SELECT count(*) FROM ips WHERE first_seen > now() - interval '24 hours')          AS new_ips_24h,
   (SELECT count(*) FROM ips)                                                         AS tracked_hosts,
-  (SELECT count(*) FROM findings WHERE kind = 'attack' AND ts > now() - interval '5 minutes') AS attacks_5m
+  (SELECT count(*) FROM findings WHERE kind = 'attack' AND ts > now() - interval '5 minutes') AS attacks_5m,
+  (SELECT count(*) FROM ips WHERE last_seen > now() - interval '24 hours'
+                              AND 'llm_agent' = ANY (traits))                       AS ai_agents_24h
 """
 
 
@@ -181,7 +192,8 @@ class Follower:
 class Pipeline:
     def __init__(self, pool):
         self.pool = pool
-        self.detector = Detector()
+        self.tokens = Honeytokens()
+        self.detector = Detector(self.tokens)
         self.geo = Geo()
         self.state_file = os.path.join(config.STATE_DIR, "offsets.json")
         saved = self._load_state()
@@ -224,7 +236,8 @@ class Pipeline:
             if a is None:
                 a = per_ip[ip] = {"first": ev["ts"], "last": ev["ts"], "n": 0, "services": set(),
                                   "ports": set(), "sensors": set(), "score": 0.0, "cls": "prober",
-                                  "sessions": 0, "commands": [], "tooling": set()}
+                                  "sessions": 0, "commands": [], "tooling": set(),
+                                  "traits": set()}
             a["first"], a["last"] = min(a["first"], ev["ts"]), max(a["last"], ev["ts"])
             a["n"] += 1
             if ev["service"]:
@@ -240,6 +253,7 @@ class Pipeline:
                 if c not in a["commands"]:
                     a["commands"].append(c)
             a["tooling"] |= res.tooling
+            a["traits"] |= res.traits
             findings.extend(res.findings)
             hourly[(ev["ts"].replace(minute=0, second=0, microsecond=0), ip)] += 1
 
@@ -250,12 +264,14 @@ class Pipeline:
             country, asn, org = self.geo.lookup(ip)
             ip_rows.append((ip, a["first"], a["last"], a["n"], sorted(a["services"]),
                             sorted(a["ports"])[:64], sorted(a["sensors"]), a["score"], a["cls"],
-                            country, asn, org))
+                            country, asn, org, sorted(a["traits"])))
             if a["sessions"] or a["commands"] or a["tooling"]:
                 profile_rows.append((ip, a["sessions"], a["commands"][:50], sorted(a["tooling"]),
                                      tactics_for(a["tooling"])))
         finding_rows = [(f.ts, f.src_ip, f.kind, f.type, f.service, f.severity, f.sensor,
                          json.dumps(f.detail, default=str)) for f in findings]
+        token_rows = [(ev["token"], ev.get("token_kind") or "token", ev["sensor"], ev["src_ip"],
+                       ev["session"], ev["ts"]) for ev in events if ev["event_type"] == "token_issued"]
 
         async with self.pool.acquire() as con:
             async with con.transaction():
@@ -264,6 +280,8 @@ class Pipeline:
                 await con.executemany(UPSERT_HOURLY, [(b, ip, n) for (b, ip), n in hourly.items()])
                 if profile_rows:
                     await con.executemany(UPSERT_PROFILE, profile_rows)
+                if token_rows:
+                    await con.executemany(INSERT_TOKEN, token_rows)
                 if finding_rows:
                     await con.copy_records_to_table("findings", records=finding_rows,
                                                     columns=FINDING_COLS)
@@ -286,6 +304,7 @@ class Pipeline:
                 "tracked_hosts": row["tracked_hosts"],
                 "attacks_5m": row["attacks_5m"],
                 "sensors_active": row["sensors_active"],
+                "ai_agents_24h": row["ai_agents_24h"],
                 "threat_level": threat_level(row["attacks_5m"]),
             }
             text = json.dumps(data)
@@ -300,6 +319,7 @@ class Pipeline:
             gone = await con.execute(
                 "DELETE FROM ips WHERE src_ip IN (SELECT src_ip FROM ips "
                 "WHERE last_seen < now() - interval '180 days' LIMIT 20000)")
+            await con.execute("DELETE FROM honeytokens WHERE issued_at < now() - interval '180 days'")
             if not self.timescale:   # TimescaleDB has its own retention policies
                 for sql in ("DELETE FROM events WHERE ts < now() - interval '90 days'",
                             "DELETE FROM ip_hourly WHERE bucket < now() - interval '90 days'",
@@ -313,7 +333,14 @@ class Pipeline:
         async with self.pool.acquire() as con:
             self.timescale = bool(await con.fetchval(
                 "SELECT count(*) FROM pg_extension WHERE extname = 'timescaledb'"))
-        log.info("reading %s (TimescaleDB: %s)", config.LOG_DIR, "yes" if self.timescale else "no")
+            rows = await con.fetch(
+                "SELECT token, kind, sensor, src_ip, issued_at FROM honeytokens "
+                "WHERE issued_at > now() - interval '90 days' ORDER BY issued_at DESC LIMIT $1",
+                self.tokens.limit)
+        for r in reversed(rows):
+            self.tokens.add(r["token"], r["kind"], r["sensor"], r["src_ip"], r["issued_at"].timestamp())
+        log.info("reading %s (TimescaleDB: %s); %d honeytokens known", config.LOG_DIR,
+                 "yes" if self.timescale else "no", len(self.tokens))
         last_status = last_house = 0.0
         stored = found = 0
         saved_offsets = None
@@ -329,6 +356,9 @@ class Pipeline:
                     log.error("database write failed, will retry: %s", e)
                     for f, m in zip(self.followers, marks):
                         f.reset(m)
+                    # The detector already counted this batch; start its short-term
+                    # memory again so the retry produces the same findings.
+                    self.detector = Detector(self.tokens)
                     await asyncio.sleep(5)
                     continue
             offsets = [f.state() for f in self.followers]

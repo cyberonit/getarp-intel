@@ -140,6 +140,14 @@ tr:last-child td { border-bottom: 0; }
 .tag.bruteforcer { color: var(--warn); border-color: rgba(245, 165, 36, .5); background: rgba(245, 165, 36, .06); }
 .tag.scanner, .tag.scan { color: var(--ok); border-color: rgba(45, 212, 191, .45); background: var(--ok-soft); }
 .tag.prober { color: var(--dim); }
+td.cls { line-height: 1.9; }
+td.cls .tag { margin-right: 2px; }
+.trait {
+  display: inline-block; padding: 0 6px; margin: 0 4px 0 0; border-radius: 4px; font-size: 10.5px;
+  letter-spacing: .04em; white-space: nowrap; color: var(--blue); border: 1px dashed rgba(122, 167, 255, .55);
+}
+.trait.llm_agent { color: #c4a7ff; border-color: rgba(196, 167, 255, .6); background: rgba(196, 167, 255, .07); }
+.trait.token_reuse { color: var(--hot); border-color: rgba(242, 85, 107, .55); }
 
 .sev { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
 .sev.s1 { color: var(--dim); } .sev.s2 { color: var(--warn); } .sev.s3, .sev.s4 { color: var(--hot); }

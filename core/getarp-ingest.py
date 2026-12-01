@@ -4,13 +4,13 @@
 Sensors POST batches of newline-delimited JSON to https://<core>/ingest
 (Caddy terminates TLS and only forwards requests from registered sensor
 addresses). Each line is
-    {"source": "cowrie" | "suricata" | "extra", "payload": "<one original log line>"}
+    {"source": "cowrie" | "suricata" | "extra" | "mcp", "payload": "<one original log line>"}
 and the request carries the sensor's own key:  Authorization: Bearer <key>
 
 Who sent a batch is decided ONLY by its key, looked up (as a SHA-256 hash) in
 the peers registry. Anything a sensor writes about itself is overwritten.
 Accepted records are appended to one file per source in GETARP_LOG_DIR
-(cowrie.json, eve.json, extra.json), each with a "getarp_sensor" field. The
+(cowrie.json, eve.json, extra.json, mcp.json), each with a "getarp_sensor" field. The
 pipeline and CrowdSec read those files.
 
 A sensor sending faster than GETARP_INGEST_RATE records per second is slowed
@@ -43,7 +43,7 @@ MAX_BODY = int(os.environ.get("GETARP_INGEST_MAX_BODY", str(8 * 1024 * 1024)))
 
 # The only files a sensor can cause to be written. A sensor names a source;
 # it never names a path.
-FILES = {"cowrie": "cowrie.json", "suricata": "eve.json", "extra": "extra.json"}
+FILES = {"cowrie": "cowrie.json", "suricata": "eve.json", "extra": "extra.json", "mcp": "mcp.json"}
 
 
 def log(msg):

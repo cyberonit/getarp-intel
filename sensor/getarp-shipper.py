@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """getarp shipper: sends this sensor's logs to the core over HTTPS.
 
-It follows three JSON-lines logs (Cowrie, the extra decoys, Suricata) and
-POSTs new lines in batches to the core's /ingest address as
-    {"source": "<cowrie|extra|suricata>", "payload": "<the original line>"}
+It follows four JSON-lines logs (Cowrie, the extra decoys, the MCP decoy,
+Suricata) and POSTs new lines in batches to the core's /ingest address as
+    {"source": "<cowrie|extra|mcp|suricata>", "payload": "<the original line>"}
 with this sensor's key (Authorization: Bearer ...). The core knows which
 sensor this is from the key alone.
 
@@ -38,6 +38,7 @@ SOURCES = {
     "cowrie": "cowrie/cowrie.json",
     "extra": "extra/extra.json",
     "suricata": "suricata/eve.json",
+    "mcp": "mcp/mcp.json",
 }
 
 

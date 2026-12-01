@@ -12,6 +12,17 @@
 	endscript
 }
 
+/var/log/getarp/mcp/mcp.json {
+	daily
+	rotate 7
+	compress
+	delaycompress
+	missingok
+	notifempty
+	su hpmcp getarp-logs
+	create 0640 hpmcp getarp-logs
+}
+
 /var/log/getarp/extra/extra.json {
 	daily
 	rotate 7

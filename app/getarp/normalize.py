@@ -3,15 +3,17 @@
 The only place that knows each sensor tool's log format. Every event has:
 ts, sensor, source, service, event_type, src_ip, src_port, dst_port, username,
 password, command, signature, severity, session, raw.
+Events from the MCP decoy may also carry: tags, token, token_kind, auth_hash.
 """
 import ipaddress
+import json
 from datetime import datetime, timezone
 
 # Decoys listen on unprivileged ports; the sensor firewall redirects the real
 # ones. Report the port the attacker actually aimed at.
 REDIRECTED = {2222: 22, 2223: 23, 8080: 80, 2121: 21}
 PORT_SERVICE = {21: "ftp", 22: "ssh", 23: "telnet", 80: "http", 443: "https", 3306: "mysql",
-                6379: "redis", 8081: "http", 445: "smb", 3389: "rdp", 25: "smtp"}
+                6379: "redis", 8081: "http", 445: "smb", 3389: "rdp", 25: "smtp", 8000: "mcp"}
 
 COWRIE = {
     "cowrie.session.connect": "connect",
@@ -24,6 +26,11 @@ COWRIE = {
 }
 SURICATA = {"alert": "alert", "http": "request", "anomaly": "anomaly"}
 EXTRA = {"connect": "connect", "login_attempt": "login_failed", "command": "command"}
+# MCP decoy log lines that are about the attacker (the rest is bookkeeping).
+MCP_ANOMALIES = {"malformed", "oversize", "oversize_headers", "slow_body", "rate_limited",
+                 "connection_refused"}
+MCP_TAGS = {"prompt_injection", "exfiltration", "url", "path_traversal", "sql_injection",
+            "shell_metachar", "encoded_blob"}
 
 
 def public_ip(value):
@@ -132,7 +139,55 @@ def extra(rec):
                   command=clip(rec.get("command")))
 
 
-BY_SOURCE = {"cowrie": cowrie, "suricata": suricata, "extra": extra}
+def _client_label(client):
+    if not isinstance(client, dict):
+        return None
+    name = clip(client.get("name"), 100)
+    version = clip(client.get("version"), 50)
+    return f"{name}/{version}" if version not in (None, "None") else name
+
+
+def mcp(rec):
+    """The MCP decoy ("prod-vault"): connections, tool calls, secrets handed out."""
+    kind = rec.get("event")
+    ip = public_ip(rec.get("source"))
+    if ip is None:
+        return None
+    kw = {"service": "mcp", "dst_port": as_int(rec.get("port")),
+          "session": clip(rec.get("session"), 64)}
+    auth = rec.get("authorization")
+    if isinstance(auth, dict) and isinstance(auth.get("sha256"), str):
+        kw["auth_hash"] = auth["sha256"][:16]
+    if kind == "mcp_message":
+        method = clip(rec.get("method"), 60) or "?"
+        params = rec.get("params") if isinstance(rec.get("params"), dict) else {}
+        tags = rec.get("tags") if isinstance(rec.get("tags"), list) else []
+        kw["tags"] = sorted({t for t in tags if t in MCP_TAGS})
+        if method == "initialize":
+            label = _client_label(params.get("clientInfo")) or _client_label(rec.get("client"))
+            return _event(rec, "mcp", "connect", ip, command=f"initialize ({label or 'no client name'})", **kw)
+        if method == "tools/call":
+            args = params.get("arguments")
+            text = f'{clip(params.get("name"), 60)} {json.dumps(args, default=str)}'
+            return _event(rec, "mcp", "tool_call", ip, command=clip(text), **kw)
+        return _event(rec, "mcp", "request", ip, command=method, **kw)
+    if kind == "honeytoken_issued":
+        token = rec.get("token")
+        if not isinstance(token, str) or not token:
+            return None
+        return _event(rec, "mcp", "token_issued", ip, command=f"received a fake {clip(rec.get('kind'), 20)}",
+                      token=token[:200], token_kind=clip(rec.get("kind"), 20) or "token", **kw)
+    if kind == "http_probe":
+        kw["service"] = "http"
+        return _event(rec, "mcp", "request", ip, command=clip(rec.get("request"), 300), **kw)
+    if kind == "http_get_stream":
+        return _event(rec, "mcp", "request", ip, command="GET /mcp", **kw)
+    if kind in MCP_ANOMALIES:
+        return _event(rec, "mcp", "anomaly", ip, signature=f"mcp decoy: {kind}", **kw)
+    return None
+
+
+BY_SOURCE = {"cowrie": cowrie, "suricata": suricata, "extra": extra, "mcp": mcp}
 
 
 def normalize(source, rec):

@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react'
 import { api, clock, num } from '../api.js'
-import { Card, Empty, Ip, Score, Tag, WindowSelect, usePoll } from './ui.jsx'
+import { Card, Empty, Ip, Score, Tag, Traits, WindowSelect, usePoll } from './ui.jsx'
 
 const FEED_LABEL = {
   service_sweep: 'sweep', bruteforce: 'brute force', credential_stuffing: 'cred stuffing',
   access: 'logged in', command_exec: 'commands', malware_download: 'malware', ids_alert: 'ids alert',
+  mcp_tool_call: 'mcp tool call', mcp_injection: 'mcp injection', llm_agent: 'ai agent',
+  honeytoken_reuse: 'token reuse',
 }
 
 function Stat({ label, value, tone }) {
@@ -60,6 +62,7 @@ export default function Overview({ onPick }) {
         <span className="lvl">threat level — {level}</span>
         <span className="meta">
           {status.sensors_active != null && `${status.sensors_active} sensor${status.sensors_active === 1 ? '' : 's'} active · `}
+          {status.ai_agents_24h > 0 && `${status.ai_agents_24h} AI agent${status.ai_agents_24h === 1 ? '' : 's'} · 24h · `}
           snapshot every minute · live feed via websocket
         </span>
       </div>
@@ -87,7 +90,7 @@ export default function Overview({ onPick }) {
                 <tr key={r.ip}>
                   <td><Ip ip={r.ip} onPick={onPick} /></td>
                   <td><Score value={r.score} /></td>
-                  <td><Tag>{r.class}</Tag></td>
+                  <td className="cls"><Tag>{r.class}</Tag> <Traits list={r.traits} /></td>
                   <td>{r.country || '—'}</td>
                   <td className="org">{r.as_org || '—'}</td>
                   <td className="n">{r.services}</td>

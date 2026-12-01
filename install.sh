@@ -293,7 +293,7 @@ REVOKE ALL ON DATABASE getarp FROM PUBLIC;
 GRANT CONNECT ON DATABASE getarp TO svc_pipeline, svc_enrichment, svc_api;
 GRANT USAGE ON SCHEMA public TO svc_pipeline, svc_enrichment, svc_api;
 -- pipeline: writes events and everything derived from them
-GRANT SELECT, INSERT, UPDATE, DELETE ON events, ips, ip_hourly, findings, profiles, status TO svc_pipeline;
+GRANT SELECT, INSERT, UPDATE, DELETE ON events, ips, ip_hourly, findings, profiles, status, honeytokens TO svc_pipeline;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO svc_pipeline;
 -- enrichment: reads and annotates addresses
 GRANT SELECT, UPDATE ON ips TO svc_enrichment;
@@ -508,12 +508,14 @@ sensor_main() {
   sys_group getarp-logs
   sys_user cowrie /var/lib/cowrie
   sys_user hpextra /nonexistent
+  sys_user hpmcp /nonexistent
   sys_user getarp-ship /var/lib/getarp-shipper
   sys_user suricata /var/lib/suricata
   usermod -a -G getarp-logs getarp-ship
   install -d -m 0755 /var/log/getarp
   install -d -m 2750 -o cowrie -g getarp-logs /var/log/getarp/cowrie
   install -d -m 2750 -o hpextra -g getarp-logs /var/log/getarp/extra
+  install -d -m 2750 -o hpmcp -g getarp-logs /var/log/getarp/mcp
   install -d -m 2750 -o suricata -g getarp-logs /var/log/getarp/suricata
   install -d -m 0755 /var/lib/suricata /var/lib/suricata/rules
   cat > "$ETC/sensor.env" <<EOF
@@ -553,6 +555,23 @@ EOF
   install -m 0644 "$HERE/sensor/decoys/services.py" "$OPT/sensor/decoys/services.py"
   install -m 0644 "$HERE/sensor/systemd/getarp-decoys.service" /etc/systemd/system/
 
+  # ------------------------------------------------------------ mcp decoy
+  step "MCP decoy (a fake production MCP server; catches AI agents)"
+  install -d -m 0755 "$OPT/sensor/mcp"
+  install -m 0644 "$HERE/sensor/mcp/mcp_honeypot.py" "$OPT/sensor/mcp/mcp_honeypot.py"
+  if [ ! -f "$ETC/mcp.env" ]; then
+    cat > "$ETC/mcp.env" <<'EOF'
+# getarp MCP decoy settings (optional). Kept when install.sh runs again.
+# Real canary AWS keys (e.g. from canarytokens.org) are handed out instead of
+# random ones, and the canary service alerts you when someone tries to use them.
+#CANARY_AWS_KEY_ID=
+#CANARY_AWS_SECRET=
+EOF
+  fi
+  chown root:hpmcp "$ETC/mcp.env"
+  chmod 0640 "$ETC/mcp.env"
+  install -m 0644 "$HERE/sensor/systemd/getarp-mcp.service" /etc/systemd/system/
+
   # ------------------------------------------------------------ suricata
   step "Suricata IDS on $IFACE"
   systemctl disable --now suricata.service >/dev/null 2>&1 || true
@@ -590,7 +609,7 @@ EOF
   getarp-ctl apply
   systemctl enable --now getarp-firewall.service
   local u
-  for u in getarp-cowrie getarp-decoys getarp-suricata getarp-shipper; do
+  for u in getarp-cowrie getarp-decoys getarp-mcp getarp-suricata getarp-shipper; do
     systemctl enable "$u" >/dev/null 2>&1
     systemctl restart "$u"
   done
@@ -605,7 +624,7 @@ EOF
   minute of the first scanner finding it ("sudo getarp-ctl status" on the core).
 
   Open these to the internet in your cloud firewall / security group:
-    TCP 21, 22, 23, 80, 2222, 2223, 8080, 8081, 2121, 3306, 6379   (the decoys)
+    TCP 21, 22, 23, 80, 2222, 2223, 8000, 8080, 8081, 2121, 3306, 6379   (the decoys)
     TCP 2022 from ${ADMIN_CIDR//,/, } only                          (your real SSH)
   From now on, log in with:  ssh -p 2022 <user>@${PUBLIC_IP:-<sensor ip>}
 

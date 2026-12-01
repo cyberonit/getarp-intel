@@ -27,6 +27,22 @@ export const Score = ({ value }) => (
 
 export const Tag = ({ children, tone }) => <span className={`tag ${tone || children}`}>{children}</span>
 
+// What an address has shown it is, besides its class.
+const TRAITS = {
+  llm_agent: ['AI agent', 'acted on a plain-English hint that only a language model or a person reads'],
+  token_reuse: ['token reuse', 'used a fake secret a decoy handed out'],
+  mcp: ['MCP', 'talked to the MCP decoy'],
+}
+
+export function Traits({ list }) {
+  if (!list?.length) return null
+  return (
+    <>{list.filter((t) => TRAITS[t]).map((t) => (
+      <span key={t} className={`trait ${t}`} title={TRAITS[t][1]}>{TRAITS[t][0]}</span>
+    ))}</>
+  )
+}
+
 export function Ip({ ip, onPick }) {
   if (!onPick) return <span className="ip">{ip}</span>
   return <button className="ip link" onClick={() => onPick(ip)}>{ip}</button>

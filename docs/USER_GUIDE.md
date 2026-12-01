@@ -11,6 +11,7 @@ Contents
 3. [Add a sensor](#3-add-a-sensor)
 4. [Admin access](#4-admin-access)
 5. [Check that it works](#5-check-that-it-works)
+   - [The MCP decoy and AI agents](#the-mcp-decoy-and-ai-agents)
 6. [Add or remove sensors](#6-add-or-remove-sensors)
 7. [Day-to-day operations](#7-day-to-day-operations)
 8. [Where things are](#8-where-things-are)
@@ -27,7 +28,8 @@ Contents
                            ▼                             ▼
              ┌──────── sensor s01 ────────┐      ┌──────────────── core ─────────────────┐
              │ decoys: SSH/Telnet (Cowrie)│      │ Caddy (HTTPS)                         │
-             │   HTTP, MySQL, FTP, Redis  │      │  ├─ /ingest ◄── registered sensors    │
+             │   HTTP, MySQL, FTP, Redis, │      │  ├─ /ingest ◄── registered sensors    │
+             │   MCP ("prod-vault")       │      │  │                                    │
              │ Suricata IDS               │HTTPS │  │    getarp-ingest checks the key    │
              │ shipper ───────────────────┼─────►│  │    pipeline → PostgreSQL           │
              │ firewall: deny in and out  │ one  │  ├─ dashboard, read-only ◄── everyone │
@@ -197,6 +199,49 @@ sudo tail -f /var/lib/getarp/logs/cowrie.json    # records arriving, each with "
 sudo cscli decisions list                        # attackers CrowdSec has banned
 ```
 
+### The MCP decoy and AI agents
+
+Each sensor also runs **"prod-vault"**, a fake production MCP server: the kind
+of server AI agents use to reach tools. It offers four tempting tools (list
+secrets, read a secret, query the customer database, run a shell command). It
+never runs anything; every answer is fake, and every secret it hands out is a
+unique **honeytoken**.
+
+What shows up on the dashboard (Attacks page, live feed, badges next to an
+address's class):
+
+| Finding | Means |
+|---|---|
+| **mcp tool call** | something used the decoy's tools |
+| **mcp injection** | a tool call carried an exfiltration URL or prompt-injection text |
+| **ai agent** (badge **AI agent**) | it followed a hint given only in plain English inside a tool's output: a language model, or a person (the finding says how fast it reacted) |
+| **token reuse** (badge **token reuse**) | a fake secret came back: on any sensor, in any decoy (an SSH password, a web request, an MCP call), from the address that took it or another one |
+
+Findings are public, so they never show a honeytoken in full, only its first
+characters.
+
+To try it from a machine that is not an admin address (needs the MCP Python SDK,
+`pip install "mcp>=2"`):
+
+```bash
+python3 sensor/mcp/simulate_attack.py --url http://<sensor IP>:<mcp-port>/mcp
+```
+
+The installer lists the decoy's port with the others.
+
+**Real canary AWS keys (optional).** Put keys from a canary service such as
+canarytokens.org in `/etc/getarp/mcp.env` on the sensor (`CANARY_AWS_KEY_ID=`,
+`CANARY_AWS_SECRET=`), then `sudo systemctl restart getarp-mcp`. The decoy then
+hands those out instead of random ones, and the canary service alerts you when
+someone actually tries them. Every visitor gets the same canary key, so on the
+dashboard a reuse is credited to the first address that received it.
+
+**On your own agents.** The same script can guard AI agents you run yourself:
+add it to an agent's MCP settings with `--contain` (see the top of
+`sensor/mcp/mcp_honeypot.py`). A normal agent leaves it alone; one that a
+prompt injection has taken over calls it, and is told to stop and report. That
+use is separate from getarp: its alerts stay on that machine.
+
 ## 6. Add or remove sensors
 
 Repeat [section 3](#3-add-a-sensor) for each new sensor, with a new name. Its
@@ -269,7 +314,9 @@ unattended-upgrades). Suricata's rules refresh daily on each sensor.
 | `/etc/getarp/shipper.env` | the core's address and this sensor's key (root and the shipper only) |
 | `/etc/cowrie/` | Cowrie settings and the accepted decoy logins (`userdb.txt`) |
 | `/etc/getarp/suricata.yaml`, `/etc/getarp/getarp-local.rules` | Suricata settings and getarp's own rules |
-| `/var/log/getarp/{cowrie,extra,suricata}/` | the decoy and IDS logs (the buffer while the core is away) |
+| `/etc/getarp/mcp.env` | optional MCP decoy settings (canary AWS keys) |
+| `/opt/getarp/sensor/mcp/` | the MCP decoy |
+| `/var/log/getarp/{cowrie,extra,mcp,suricata}/` | the decoy and IDS logs (the buffer while the core is away) |
 | `/var/lib/getarp-shipper/state.json` | how far the shipper has delivered |
 
 ## 9. Troubleshooting
@@ -310,6 +357,11 @@ accepted on purpose:
   down, not cut off.
 - **CrowdSec bans** attackers on the core only (they lose the dashboard), not on
   the sensors: sensors must keep seeing attackers.
+- **The MCP decoy's shell** answers only a few common commands; a careful
+  person will notice it is fake. It limits each address (requests per second,
+  connections, message and header size), so one client cannot fill the
+  sensor's disk or memory, and it never sends alerts itself: decoy accounts have
+  no way out, so the core does the alerting (on the dashboard).
 - **Cowrie is pinned** to 3.1.7; upgrading it is a deliberate change to
   `install.sh`.
 - Not included in this version: reports, docs and contact pages, email

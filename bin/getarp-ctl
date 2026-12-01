@@ -291,7 +291,7 @@ table inet getarp {
 		meta l4proto { icmp, ipv6-icmp } accept
 
 		# decoys
-		iifname "${PUBLIC_IFACE}" tcp dport { 2222, 2223, 8080, 8081, 2121, 3306, 6379 } accept
+		iifname "${PUBLIC_IFACE}" tcp dport { 2222, 2223, 8000, 8080, 8081, 2121, 3306, 6379 } accept
 
 		# real SSH: admin addresses only
 		${admin_rule}
@@ -472,7 +472,7 @@ print(s.get("last_seen") or 0, s.get("accepted", 0))' "$LIB/ingest/status.json" 
       ;;
     sensor)
       echo "Services"
-      unit_line getarp-firewall getarp-cowrie getarp-decoys getarp-suricata getarp-shipper
+      unit_line getarp-firewall getarp-cowrie getarp-decoys getarp-mcp getarp-suricata getarp-shipper
       echo
       echo "Delivery to the core (latest shipper message):"
       echo "  $(journalctl -u getarp-shipper -n 1 --no-pager -o cat 2>/dev/null || echo unknown)"

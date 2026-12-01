@@ -62,10 +62,16 @@ group for that machine.
 |---|---|
 | Caddy: HTTPS for the dashboard and for sensor deliveries | `getarp-cowrie`: SSH/Telnet decoy (Cowrie 3.1.7) |
 | `getarp-ingest`: checks each delivery's key, stores the logs | `getarp-decoys`: HTTP, MySQL, FTP and Redis decoys |
+| | `getarp-mcp`: a fake production MCP server ("prod-vault") that catches AI agents |
 | `getarp@pipeline`: events, scans, attacks, scores, live status | `getarp-suricata`: IDS (Suricata 7, ET Open rules) |
 | `getarp@enrichment`: optional threat-intel reputation | `getarp-shipper`: sends the logs to the core over HTTPS |
 | `getarp@api`: the dashboard's data and sign-in | `getarp-firewall`: default-deny in and out |
 | PostgreSQL 17 + TimescaleDB, CrowdSec | |
+
+The MCP decoy hands out fake secrets (honeytokens). The core remembers every
+one and recognises it wherever it turns up later: on any sensor, in any decoy.
+An address that follows a hint written only in plain English is marked as an
+**AI agent**.
 
 Country and network data come from the free DB-IP Lite databases (offline, no
 account). Threat-intel reputation (CrowdSec CTI or AbuseIPDB) is optional.
@@ -93,8 +99,10 @@ app/frontend/           the dashboard (React)
 app/tests/              unit tests and an end-to-end test against PostgreSQL
 core/                   ingest service, units and configs for the core
 sensor/                 shipper, decoys, Cowrie/Suricata configs and units for a sensor
+sensor/mcp/             the MCP decoy, and simulate_attack.py to try it with the MCP SDK
 common/                 the firewall unit used by both roles
-tests/                  render-test.sh (firewall, web server, registry), ship-test.sh (delivery)
+tests/                  render-test.sh (firewall, web server, registry), ship-test.sh (delivery),
+                        mcp-decoy-test.py (the MCP decoy's limits)
 docs/USER_GUIDE.md      install, operate, troubleshoot
 ```
 
